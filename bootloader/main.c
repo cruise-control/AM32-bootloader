@@ -382,7 +382,7 @@ static void setTransmit()
   // delay a bit to let the sender get setup for receiving
   // only delay if device info has been sent, this prevents
   // an issue with iNAV
-  if (initialized){
+  if (initialized) {
     delayMicroseconds(BITTIME);
   }
 }
@@ -832,7 +832,7 @@ static void receiveBuffer()
   }
   if (messagereceived) {
     decodeInput();
-  }else{
+  } else {
     invalid_command++;
   }
 }
@@ -858,8 +858,8 @@ static void update_EEPROM()
 
     // update only the bootloader version, preserve all other bytes up to EEPROM_MAX_SIZE
     uint8_t data[EEPROM_MAX_SIZE];
-	memcpy(data, eeprom, EEPROM_MAX_SIZE);
-	data[2] = BOOTLOADER_VERSION;
+    memcpy(data, eeprom, EEPROM_MAX_SIZE);
+    data[2] = BOOTLOADER_VERSION;
 
 #ifdef NXP
     uint8_t *p = &data[0];
