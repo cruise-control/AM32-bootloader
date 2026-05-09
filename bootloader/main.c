@@ -1,8 +1,8 @@
 /*
-  bootloader for AM32 ESC firmware
+bootloader for AM32 ESC firmware
 
-  based on https://github.com/AlkaMotors/AT32F421_AM32_Bootloader
- */
+based on https://github.com/AlkaMotors/AT32F421_AM32_Bootloader
+*/
 #include <main.h>
 #include <stdio.h>
 
@@ -52,10 +52,15 @@
 
 /*
   should we update the bootloader version in eeprom?
- */
+*/
 #define UPDATE_EEPROM_ENABLE 1
 
 #include <string.h>
+
+#if DRONECAN_SUPPORT
+#include "DroneCAN/DroneCAN.h"
+#include "DroneCAN/sys_can.h"
+#endif
 
 #ifndef MCU_FLASH_START
 #define MCU_FLASH_START 0x08000000
@@ -116,11 +121,6 @@ static uint16_t invalid_command;
 
 #include <blutil.h>
 
-#if DRONECAN_SUPPORT
-#include "DroneCAN/DroneCAN.h"
-#include "DroneCAN/sys_can.h"
-#endif
-
 #ifndef BOARD_FLASH_SIZE
 #error "must define BOARD_FLASH_SIZE"
 #endif
@@ -129,7 +129,7 @@ static uint16_t invalid_command;
 
 /*
   currently only support 32, 64 or 128 k flash
- */
+*/
 #ifdef NXP
 #ifndef FLASH_SECTOR_SIZE
 #error "must define FLASH_SECTOR_SIZE"
@@ -174,7 +174,7 @@ static uint16_t invalid_command;
   a bootloader protocol version, sent as byte 8 in the deviceInfo
   this should change when the configurator applications need to know
   about a changed feature set in the bootloader
- */
+*/
 #define BOOTLOADER_PROTOCOL_VERSION 2
 
 /*
@@ -183,7 +183,7 @@ static uint16_t invalid_command;
   to confirm we have the right eeprom address and pin code. We have 2
   32bit magic values so the main firmware can confirm the bootloader
   supports this feature
- */
+*/
 #define DEVINFO_MAGIC1 0x5925e3da
 #define DEVINFO_MAGIC2 0x4eb863d9
 
@@ -205,7 +205,7 @@ typedef void (*pFunction)(void);
   a magic value for CMD_SET_ADDRESS which sets the address to
   EEPROM_START_ADD. Supported for BOOTLOADER_PROTOCOL_VERSION 2 and
   later
- */
+*/
 #define ADDRESS_MAGIC_EEPROM 0x20
 
 // magic address for FILE_NAME
@@ -281,8 +281,19 @@ static void delayMicroseconds(uint16_t micros)
 }
 
 /*
-  jump to the application firmware
- */
+  serial_active is set true for the full duration of receiveBuffer() so
+  the main loop never calls DroneCAN_update() while bit-bang timing is
+  in progress. Without this guard, DroneCAN_update() could consume
+  >100 us on a 16 MHz MCU, causing the start-bit edge to be missed and
+  corrupting the received byte.
+*/
+#if DRONECAN_SUPPORT
+volatile bool serial_active = false;
+#endif
+
+/*
+jump to the application firmware
+*/
 static void jump()
 {
 #ifndef DISABLE_JUMP
@@ -302,7 +313,7 @@ static void jump()
 #ifndef DISABLE_APP_HEADER_CHECKS
   /*
     first word of the app is the stack pointer - make sure that it is in range
-   */
+  */
   const uint32_t *app = (uint32_t*)(MCU_FLASH_START + FIRMWARE_RELATIVE_START);
   const uint32_t ram_start = 0x20000000;
   const uint32_t ram_limit_kb = 64;
@@ -313,7 +324,7 @@ static void jump()
   }
   /*
     2nd word is the entry point of the main app. Ensure that is in range
-   */
+  */
   const uint32_t flash_limit_kb = 256;
   if (app[1] < APPLICATION_ADDRESS || app[1] > APPLICATION_ADDRESS+flash_limit_kb*1024) {
     // outside a 256k range, really unlikely to be a valid
@@ -338,7 +349,7 @@ static void jump()
 
 /*
   16 bit CRC
- */
+*/
 uint16_t crc16(const uint8_t* pBuff, uint16_t length)
 {
   uint16_t ret = 0;
@@ -668,7 +679,7 @@ struct {
   read one byte from the input pin, 19200, not inverted, one stop bit
 
   return false if we can't get a byte, or the byte has bad framing
- */
+*/
 static bool serialreadChar()
 {
   rxbyte=0;
@@ -681,7 +692,7 @@ static bool serialreadChar()
         if we don't get a command for 20ms then assume we should
         be trying to boot the main firmware, invalid_command 101
         triggers the jump immediately
-       */
+      */
       invalid_command = 101;
 #ifdef SERIAL_STATS
       stats.no_idle++;
@@ -694,11 +705,16 @@ static bool serialreadChar()
   bl_timer_reset();
   while (gpio_read(input_pin)) {
     if (bl_timer_elapsed() > 5*BITTIME) {
-#if DRONECAN_SUPPORT
-      if (DroneCAN_update()) {
-        jump();
-      }
-#endif
+      /*
+        DroneCAN_update() has been removed from this location.
+        It was previously called here during the inter-byte idle window,
+        but its variable execution time (>100 us on HSI16 at 16 MHz) caused
+        the start-bit leading edge to be missed when a serial byte arrived
+        immediately afterward, corrupting every received byte.
+
+        DroneCAN is now serviced from the main loop after receiveBuffer()
+        returns, when serial_active is false and no bit-bang timing is active.
+      */
       if (messagereceived) {
         // we've been waiting too long, don't allow for long gaps
         // between bytes
@@ -724,7 +740,7 @@ static bool serialreadChar()
 
   /*
     now sample the 8 data bits
-   */
+  */
   int bits_to_read = 0;
   while (bits_to_read < 8) {
     delayMicroseconds(BITTIME);
@@ -803,6 +819,14 @@ static void receiveBuffer()
 
   setReceive();
 
+  /*
+    serial_active prevents DroneCAN_update() from being called by the
+    main loop while bit-bang byte reception is in progress.
+  */
+#if DRONECAN_SUPPORT
+  serial_active = true;
+#endif
+
   for (uint32_t i = 0; i < sizeof(rxBuffer); i++) {
     if (!serialreadChar()) {
       break;
@@ -830,6 +854,11 @@ static void receiveBuffer()
       }
     }
   }
+
+#if DRONECAN_SUPPORT
+  serial_active = false;
+#endif
+
   if (messagereceived) {
     decodeInput();
   } else {
@@ -951,7 +980,7 @@ static void checkForSignal()
 #ifdef BOOTLOADER_TEST_CLOCK
 /*
   this should provide a 2ms low followed by a 1ms high if the clock is correct
- */
+*/
 static void test_clock(void)
 {
   setTransmit();
@@ -970,7 +999,7 @@ static void test_clock(void)
 #ifdef BOOTLOADER_TEST_STRING
 /*
   this should send HELLO_WORLD continuously
- */
+*/
 static void test_string(void)
 {
   while (1) {
@@ -1011,7 +1040,7 @@ int main(void)
   bl_timer_init();
   bl_gpio_init();
 
-#ifdef BOOTLOADER_TEST_CLOCK
+  #ifdef BOOTLOADER_TEST_CLOCK
   test_clock();
 #endif
 #ifdef BOOTLOADER_TEST_STRING
@@ -1034,15 +1063,26 @@ int main(void)
 #endif
 
   while (1) {
+
+    /*
+      DroneCAN_update() is called here, after receiveBuffer() returns and
+      serial_active is false. This is the only safe point: calling it
+      inside serialreadChar() (as in the original code) allowed CAN
+      processing to interrupt bit-bang timing and corrupt serial bytes.
+    */
+   
+#if DRONECAN_SUPPORT
+    if (!serial_active && DroneCAN_update()) {
+      jump();
+    }
+#endif
+
     receiveBuffer();
 
     if (invalid_command > 100) {
       jump();
     }
-#if DRONECAN_SUPPORT
-    if (DroneCAN_update()) {
-      jump();
-    }
-#endif
+
+
   }
 }
