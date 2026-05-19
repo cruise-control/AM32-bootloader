@@ -25,16 +25,16 @@ based on https://github.com/AlkaMotors/AT32F421_AM32_Bootloader
 
 // use this to check the string output code. When enabled
 // the string HELLO_WORLD is output every 10ms
-//#define BOOTLOADER_TEST_STRING
+// #define BOOTLOADER_TEST_STRING
 
 // use this to check the backup domain registers work
 //#define BOOTLOADER_TEST_BKUP
 
 // when there is no app fw yet, disable jump()
-//#define DISABLE_JUMP
+#define DISABLE_JUMP
 
 // optionally enable stats on serial bit-banging
-//#define SERIAL_STATS
+#define SERIAL_STATS
 
 /*
   enable checking for software reset for jump.
@@ -704,6 +704,10 @@ static bool serialreadChar()
   // now we need to wait for the start bit leading edge, which is low
   bl_timer_reset();
   while (gpio_read(input_pin)) {
+      // Periodically timeout to service the main loop
+    if (bl_timer_elapsed() > 500*BITTIME) {
+        return false;
+    }
     if (bl_timer_elapsed() > 5*BITTIME) {
       /*
         DroneCAN_update() has been removed from this location.
@@ -723,6 +727,7 @@ static bool serialreadChar()
 #endif
         return false;
       }
+
     }
   }
 
@@ -1062,19 +1067,25 @@ int main(void)
   update_EEPROM();
 #endif
 
+#if DRONECAN_SUPPORT
+  // Start dronecan first and run for several iterations.
+  // This will allow time for dynamic node assignment and handshaking
+  for (size_t i = 0; i < 100; i++)
+  {
+    DroneCAN_update();
+  }
+#endif
+
+uint32_t sr_counter = 20;
   while (1) {
 
-    /*
-      DroneCAN_update() is called here, after receiveBuffer() returns and
-      serial_active is false. This is the only safe point: calling it
-      inside serialreadChar() (as in the original code) allowed CAN
-      processing to interrupt bit-bang timing and corrupt serial bytes.
-    */
-   
 #if DRONECAN_SUPPORT
-    if (!serial_active && DroneCAN_update()) {
-      jump();
+    while(sr_counter--){
+      if (DroneCAN_update()) {
+        jump();
+      }
     }
+    sr_counter = 1;
 #endif
 
     receiveBuffer();

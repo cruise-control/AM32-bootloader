@@ -20,8 +20,7 @@ ROOT := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
 include $(ROOT)/make/tools.mk
 
 # MCU builds, if with _xxK then adds build with given flash size
-# E230 F031 F051 F415 F415_128K F421 G071 G071_64K L431 L431_128K  V203 L431_CAN F415_CAN G431_CAN A153
-MCU_BUILDS := G431_CAN G431
+MCU_BUILDS := L431 L431_CAN G431_CAN G431 E230 F031 F051 F415 F415_128K F421 G071 G071_64K L431 L431_128K  V203 L431_CAN F415_CAN G431_CAN A153
 
 # we support bootloader comms on a list of possible pins
 BOOTLOADER_PINS = PB4 PA2 PA6 PA15 PA0 PB2
@@ -49,7 +48,7 @@ LIBS := -lnosys
 # Compiler options
 CFLAGS_BASE := -fsingle-precision-constant -fomit-frame-pointer -ffast-math --specs=nosys.specs
 CFLAGS_BASE += -I$(MAIN_INC_DIR) -g3 -Os -ffunction-sections -funsigned-char
-CFLAGS_BASE += -Wall -Wextra -Wundef -Werror -Wno-unused-parameter
+CFLAGS_BASE += -Wall -Wextra -Wundef -Werror -Wno-unused-parameter -Wno-unused-variable -Wno-unused-function
 
 CFLAGS_COMMON := $(CFLAGS_BASE)
 

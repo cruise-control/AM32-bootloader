@@ -21,7 +21,9 @@ CFLAGS_$(MCU) += \
 	-D$(PART) \
 	-DMCU_$(MCU) \
 	-DUSE_FULL_LL_DRIVER \
-	-DPREFETCH_ENABLE=1
+	-DPREFETCH_ENABLE=1 \
+	-Wno-unused-variable \
+	-Wno-unused-function
 
 SRC_$(MCU)_BL := $(foreach dir,$(SRC_BASE_DIR_$(MCU)),$(wildcard $(dir)/*.[cs])) \
 	$(wildcard $(HAL_FOLDER_$(MCU))/Src/*.c)
